@@ -1,0 +1,11 @@
+pandoc: 3.1.11
+pkgdown: 2.1.1
+pkgdown_sha: ~
+articles:
+  coflowering-network-metrics: coflowering-network-metrics.html
+  ecoTemporalNet-vignette: ecoTemporalNet-vignette.html
+  frog_vignette: frog_vignette.html
+  getting-started-Flowering-Phenology: getting-started-Flowering-Phenology.html
+  survey-workflow: survey-workflow.html
+  temporal-network: temporal-network.html
+last_built: 2026-12-03T15:42Z

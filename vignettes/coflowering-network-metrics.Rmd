@@ -1,0 +1,1000 @@
+
+---
+title: "Quantifying Co-flowering Networks with ecoTemporalNet"
+author: "ecoTemporalNet"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Quantifying Co-flowering Networks with ecoTemporalNet}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 4,
+  fig.align = "center",
+  warning = FALSE,
+  message = FALSE
+)
+
+library(ecoTemporalNet)
+library(igraph)
+library(ggplot2)
+library(dplyr)
+
+theme_set(theme_classic(base_size = 13))
+```
+
+# Introduction
+
+Ecological communities are structured by both species
+composition and the timing of biological activities.
+
+In flowering plant communities, differences in flowering
+onset and duration determine which species co-flower,
+how many partners each species has, and how long these
+relationships persist.
+
+The ecoTemporalNet package provides a framework for
+representing these temporal relationships as networks.
+
+In a co-flowering network:
+
+- Nodes represent species.
+- Edges represent overlapping flowering periods.
+- Edge weights represent shared flowering days.
+- Edge direction represents flowering onset order.
+
+This vignette demonstrates the core ecoTemporalNet API
+for quantifying network structure, co-flowering richness,
+and temporal persistence.
+
+# 1. Example flowering community
+
+We begin with four hypothetical plant species with
+different flowering windows.
+
+```{r example-data}
+species_data <- data.frame(
+  species   = c("A", "B", "C", "D"),
+  start_day = c(100, 110, 125, 145),
+  end_day   = c(120, 130, 140, 160)
+)
+
+knitr::kable(species_data)
+```
+
+Flowering dates are expressed as day of year (DOY).
+Each species is represented by one continuous flowering
+interval.
+
+For consistent visualization, assign each species a color.
+
+```{r colors}
+species_colors <- c(
+  A = "#482878",
+  B = "#31688E",
+  C = "#35B779",
+  D = "#E3BD25"
+)
+
+species_data <- species_data %>%
+  mutate(
+    midpoint = (start_day + end_day) / 2
+  )
+```
+
+## Visualizing flowering windows
+
+```{r flowering-windows, fig.cap="Flowering windows of four hypothetical plant species."}
+p_windows <- ggplot(
+  species_data,
+  aes(
+    y = reorder(species, -start_day),
+    color = species
+  )
+) +
+  geom_segment(
+    aes(
+      x = start_day - 0.5,
+      xend = end_day + 0.5,
+      yend = reorder(species, -start_day)
+    ),
+    linewidth = 8,
+    lineend = "butt"
+  ) +
+  scale_color_manual(values = species_colors) +
+  labs(
+    x = "Day of year",
+    y = "Species",
+    title = "Species flowering windows"
+  ) +
+  theme(legend.position = "none")
+
+p_windows
+```
+
+Species A and B co-flower, as do species B and C.
+Species D flowers independently of the other species.
+
+# 2. Identifying temporal overlap
+
+The check_temporal_overlap() function identifies
+species pairs with overlapping flowering intervals.
+
+```{r temporal-overlap}
+overlap <- check_temporal_overlap(species_data)
+
+overlap
+```
+
+For species i and j, overlap duration is:
+
+$$
+w_{ij} =
+\max\left(
+0,\,
+\min(e_i,e_j)-\max(s_i,s_j)+1
+\right)
+$$
+
+where s and e represent flowering onset and end dates.
+
+Both endpoints are included in the calculation.
+
+The example contains two overlapping species pairs:
+
+- A and B: 11 days.
+- B and C: 6 days.
+
+# 3. Constructing a temporal network
+
+Use create_temporal_network() to construct a weighted,
+time-ordered graph.
+
+```{r create-network}
+net <- create_temporal_network(
+  species_data,
+  direction = "onset"
+)
+
+net
+```
+
+Edges point from earlier-onset species toward
+later-onset species.
+
+When species have identical flowering onset dates,
+the package uses a deterministic ordering convention.
+
+All species are retained in the graph, including
+species without co-flowering partners.
+
+## Inspecting network edges
+
+```{r inspect-edges}
+knitr::kable(
+  igraph::as_data_frame(net, what = "edges")
+)
+```
+
+The graph's weight attribute represents the duration
+of flowering overlap in days.
+
+# 4. Visualizing the network
+
+## Package visualization
+
+ecoTemporalNet provides a built-in visualization
+function for weighted overlap networks.
+
+```{r native-network-plot, fig.width=7, fig.height=5}
+set.seed(42)
+
+plot_temporal_network(net)
+```
+
+Edge labels indicate shared flowering days.
+
+The current plotting function displays connected
+species but omits isolated vertices. The underlying
+graph retains all species.
+
+## Customized visualization including isolates
+
+First, obtain species-level degree using the
+ecoTemporalNet API.
+
+```{r prepare-network-plot}
+node_degree <- calculate_node_temporal_degree(
+  net,
+  mode = "total"
+)
+
+plot_data <- species_data %>%
+  left_join(node_degree, by = "species")
+
+# Match plotting attributes to graph vertex order
+plot_data <- plot_data[
+  match(igraph::V(net)$name, plot_data$species),
+]
+```
+
+Use flowering midpoint to arrange nodes in
+chronological order.
+
+```{r full-network-plot, fig.width=7, fig.height=4}
+layout_xy <- cbind(
+  plot_data$midpoint,
+  ifelse(plot_data$degree == 0, -0.4, 0)
+)
+
+plot(
+  net,
+  layout = layout_xy,
+  vertex.color = unname(
+    species_colors[plot_data$species]
+  ),
+  vertex.size = 18 + 8 * plot_data$degree,
+  vertex.label = igraph::V(net)$name,
+  vertex.label.color = "black",
+  vertex.label.dist = 1.8,
+  vertex.frame.color = NA,
+  edge.width = 1 + igraph::E(net)$weight / 3,
+  edge.color = "grey50",
+  edge.arrow.size = 0.5,
+  edge.label = paste(
+    igraph::E(net)$weight,
+    "days"
+  ),
+  edge.label.color = "black",
+  main = "Time-ordered co-flowering network",
+  margin = 0.2
+)
+```
+
+Node size represents co-flowering richness.
+Node position follows flowering midpoint.
+Edge width represents co-flowering duration.
+
+# 5. Network size
+
+## Number of nodes
+
+The number of nodes represents species richness.
+
+```{r number-nodes}
+n_nodes <- igraph::vcount(net)
+
+n_nodes
+```
+
+The example contains four species, including one
+isolated species.
+
+## Number of edges
+
+The number of edges represents the number of
+co-flowering relationships.
+
+```{r number-edges}
+n_edges <- igraph::ecount(net)
+
+n_edges
+```
+
+The example contains two co-flowering links.
+
+The number of edges measures the existence of
+relationships, rather than their duration.
+
+# 6. Co-flowering richness
+
+## Species-level temporal degree
+
+The calculate_node_temporal_degree() function
+quantifies the number of co-flowering partners
+for each species.
+
+```{r species-degree}
+node_degree <- calculate_node_temporal_degree(
+  net,
+  mode = "total"
+)
+
+knitr::kable(node_degree)
+```
+
+Species B has two co-flowering partners, whereas
+species A and C each have one.
+
+Species D has no co-flowering partners.
+
+## Average temporal degree
+
+The calculate_avg_temporal_degree() function
+calculates the average number of co-flowering
+partners per species.
+
+```{r average-degree}
+mean_degree <- calculate_avg_temporal_degree(net)
+
+mean_degree
+```
+
+For a simple network with N species and E edges:
+
+$$
+\bar{k} = \frac{2E}{N}
+$$
+
+Direction is collapsed because co-flowering is
+a symmetric ecological relationship.
+
+Edge weights do not contribute to degree.
+
+This metric describes distinct partners across
+the entire observation period, not the average
+number of partners present on an individual day.
+
+## Visualizing co-flowering richness
+
+```{r degree-plot}
+p_degree <- ggplot(
+  node_degree,
+  aes(
+    x = species,
+    y = degree,
+    fill = species
+  )
+) +
+  geom_col(width = 0.65) +
+  geom_hline(
+    yintercept = mean_degree,
+    linetype = "dashed"
+  ) +
+  geom_text(
+    aes(label = degree),
+    vjust = -0.5
+  ) +
+  scale_fill_manual(values = species_colors) +
+  scale_y_continuous(
+    breaks = 0:max(node_degree$degree),
+    expand = expansion(mult = c(0, 0.2))
+  ) +
+  labs(
+    x = "Species",
+    y = "Number of co-flowering partners",
+    title = "Co-flowering richness",
+    subtitle = paste("Mean degree =", mean_degree)
+  ) +
+  theme(legend.position = "none")
+
+p_degree
+```
+
+## Incoming and outgoing degree
+
+The package also distinguishes connections to
+earlier- and later-onset species.
+
+```{r directed-degree}
+degree_in <- calculate_node_temporal_degree(
+  net,
+  mode = "in"
+)
+
+degree_out <- calculate_node_temporal_degree(
+  net,
+  mode = "out"
+)
+
+degree_direction <- node_degree %>%
+  rename(total_degree = degree) %>%
+  left_join(
+    rename(degree_in, in_degree = degree),
+    by = "species"
+  ) %>%
+  left_join(
+    rename(degree_out, out_degree = degree),
+    by = "species"
+  )
+
+knitr::kable(degree_direction)
+```
+
+Incoming edges originate from earlier-onset
+neighbors, whereas outgoing edges connect to
+later-onset neighbors, subject to the package's
+tie-ordering convention.
+
+Average directed total degree is obtained using:
+
+```{r average-directed-degree}
+calculate_avg_temporal_network_degree(net)
+```
+
+# 7. Temporal persistence
+
+Temporal persistence quantifies the duration of
+species activity and co-flowering relationships.
+
+The calculate_persistence_metrics() function
+returns both community-level persistence metrics.
+
+```{r persistence}
+persistence <- calculate_persistence_metrics(
+  net,
+  species_data
+)
+
+knitr::kable(persistence)
+```
+
+The two returned metrics are:
+
+- avg_node_persistence: mean flowering duration.
+- avg_edge_persistence: mean co-flowering duration.
+
+Both are measured in days.
+
+# 8. Node persistence
+
+Node persistence represents the number of days
+a species remains flowering.
+
+For interval-based observations:
+
+$$
+P_i = e_i - s_i + 1
+$$
+
+Average node persistence is returned by the
+package's persistence function.
+
+```{r mean-node-persistence}
+mean_node_persistence <-
+  persistence$avg_node_persistence
+
+mean_node_persistence
+```
+
+For species-level visualization, calculate each
+individual flowering duration from the input intervals.
+
+```{r individual-node-persistence}
+node_persistence <- species_data %>%
+  mutate(
+    persistence_days = end_day - start_day + 1
+  ) %>%
+  select(
+    species,
+    start_day,
+    end_day,
+    persistence_days
+  )
+
+knitr::kable(node_persistence)
+```
+
+## Visualizing node persistence
+
+```{r node-persistence-plot}
+p_node <- ggplot(
+  node_persistence,
+  aes(
+    x = species,
+    y = persistence_days,
+    fill = species
+  )
+) +
+  geom_col(width = 0.65) +
+  geom_hline(
+    yintercept = mean_node_persistence,
+    linetype = "dashed"
+  ) +
+  geom_text(
+    aes(label = persistence_days),
+    vjust = -0.5
+  ) +
+  scale_fill_manual(values = species_colors) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.2))
+  ) +
+  labs(
+    x = "Species",
+    y = "Flowering duration (days)",
+    title = "Node persistence",
+    subtitle = paste(
+      "Mean persistence =",
+      mean_node_persistence,
+      "days"
+    )
+  ) +
+  theme(legend.position = "none")
+
+p_node
+```
+
+All species, including isolated species,
+contribute to mean node persistence.
+
+# 9. Edge persistence
+
+Edge persistence represents the number of days
+two species flower simultaneously.
+
+The calculate_edge_persistence() function returns
+the overlap duration for each connected pair.
+
+```{r individual-edge-persistence}
+ep <- calculate_edge_persistence(species_data)
+
+edge_persistence <- data.frame(
+  from = ep$edges[, 1],
+  to = ep$edges[, 2],
+  persistence_days = ep$persistence
+)
+
+edge_persistence <- edge_persistence %>%
+  mutate(
+    pair = paste(from, to, sep = " - ")
+  )
+
+knitr::kable(edge_persistence)
+```
+
+## Average edge persistence
+
+The community-level mean is obtained directly
+from calculate_persistence_metrics().
+
+```{r average-edge-persistence}
+mean_edge_persistence <-
+  persistence$avg_edge_persistence
+
+mean_edge_persistence
+```
+
+Non-overlapping species pairs do not contribute
+to mean edge persistence.
+
+For a community without any co-flowering links,
+mean edge persistence is undefined and the
+package returns NA.
+
+## Visualizing edge persistence
+
+```{r edge-persistence-plot}
+p_edge <- ggplot(
+  edge_persistence,
+  aes(
+    x = pair,
+    y = persistence_days
+  )
+) +
+  geom_col(
+    width = 0.65,
+    fill = "#64748B"
+  ) +
+  geom_hline(
+    yintercept = mean_edge_persistence,
+    linetype = "dashed"
+  ) +
+  geom_text(
+    aes(label = persistence_days),
+    vjust = -0.5
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.2))
+  ) +
+  labs(
+    x = "Co-flowering species pair",
+    y = "Overlap duration (days)",
+    title = "Edge persistence",
+    subtitle = paste(
+      "Mean persistence =",
+      mean_edge_persistence,
+      "days"
+    )
+  )
+
+p_edge
+```
+
+# 10. Daily flowering and co-flowering
+
+The package can also represent flowering activity
+at daily temporal resolution.
+
+```{r daily-presence}
+day_matrix <- get_daywise_overlap(species_data)
+
+dim(day_matrix)
+
+head(day_matrix)
+```
+
+Rows represent days and columns represent species.
+
+## Visualizing daily flowering presence
+
+```{r daily-presence-plot}
+presence_long <- as.data.frame(
+  as.table(day_matrix)
+)
+
+names(presence_long) <- c(
+  "day",
+  "species",
+  "presence"
+)
+
+presence_long$day <- as.integer(
+  presence_long$day
+)
+
+ggplot(
+  presence_long,
+  aes(
+    x = day,
+    y = species,
+    fill = factor(presence)
+  )
+) +
+  geom_tile() +
+  scale_fill_manual(
+    values = c(
+      "0" = "grey95",
+      "1" = "#31688E"
+    ),
+    labels = c("Absent", "Flowering")
+  ) +
+  labs(
+    x = "Day index",
+    y = "Species",
+    fill = "Status",
+    title = "Daily flowering presence"
+  ) +
+  theme(legend.position = "bottom")
+```
+
+## Proportion of flowering days with neighbors
+
+The calculate_prop_edge_persistence() function
+calculates the fraction of a species' flowering
+days during which at least one other species
+is also flowering.
+
+```{r proportional-persistence}
+prop_persistence <- calculate_prop_edge_persistence(
+  day_matrix
+)
+
+knitr::kable(prop_persistence, digits = 3)
+```
+
+Unlike edge persistence, this metric describes
+the proportion of a species' active period spent
+with one or more co-flowering partners.
+
+```{r proportional-persistence-plot}
+ggplot(
+  prop_persistence,
+  aes(
+    x = species,
+    y = prop_with_neighbors,
+    fill = species
+  )
+) +
+  geom_col(width = 0.65) +
+  geom_text(
+    aes(
+      label = sprintf(
+        "%.1f%%",
+        100 * prop_with_neighbors
+      )
+    ),
+    vjust = -0.5
+  ) +
+  scale_fill_manual(values = species_colors) +
+  scale_y_continuous(
+    limits = c(0, 1.1),
+    breaks = seq(0, 1, 0.25),
+    labels = function(x) paste0(100 * x, "%")
+  ) +
+  labs(
+    x = "Species",
+    y = "Flowering days with neighbors",
+    title = "Proportional co-flowering persistence"
+  ) +
+  theme(legend.position = "none")
+```
+
+# 11. Community-level network summary
+
+The following function demonstrates how the
+ecoTemporalNet API can be combined into a
+reusable community-level workflow.
+
+```{r summary-function}
+summarize_coflowering_network <- function(
+    species_data
+) {
+
+  g <- create_temporal_network(species_data)
+
+  persistence <- calculate_persistence_metrics(
+    g,
+    species_data
+  )
+
+  data.frame(
+    n_species = igraph::vcount(g),
+    n_edges = igraph::ecount(g),
+
+    mean_degree =
+      calculate_avg_temporal_degree(g),
+
+    mean_node_persistence =
+      persistence$avg_node_persistence,
+
+    mean_edge_persistence =
+      persistence$avg_edge_persistence
+  )
+}
+```
+
+Apply the function to the example community.
+
+```{r summary-results}
+network_summary <- summarize_coflowering_network(
+  species_data
+)
+
+knitr::kable(network_summary, digits = 2)
+```
+
+# 12. Comparing communities
+
+Network metrics can distinguish communities
+with different flowering schedules.
+
+Here, we retain the same species richness and
+flowering durations but increase the overlap
+among species.
+
+```{r comparison-data}
+community_1 <- species_data
+
+community_2 <- data.frame(
+  species   = c("A", "B", "C", "D"),
+  start_day = c(100, 105, 110, 115),
+  end_day   = c(120, 125, 125, 130)
+)
+
+comparison <- bind_rows(
+  summarize_coflowering_network(community_1) %>%
+    mutate(community = "Community 1"),
+
+  summarize_coflowering_network(community_2) %>%
+    mutate(community = "Community 2")
+)
+
+knitr::kable(comparison, digits = 2)
+```
+
+## Comparing flowering windows
+
+```{r comparison-windows}
+comparison_windows <- bind_rows(
+  community_1 %>%
+    mutate(community = "Community 1"),
+
+  community_2 %>%
+    mutate(community = "Community 2")
+)
+
+ggplot(
+  comparison_windows,
+  aes(
+    y = species,
+    color = species
+  )
+) +
+  geom_segment(
+    aes(
+      x = start_day - 0.5,
+      xend = end_day + 0.5,
+      yend = species
+    ),
+    linewidth = 7,
+    lineend = "butt"
+  ) +
+  facet_wrap(~community, ncol = 1) +
+  scale_color_manual(values = species_colors) +
+  labs(
+    x = "Day of year",
+    y = "Species",
+    title = "Comparing flowering communities"
+  ) +
+  theme(legend.position = "none")
+```
+
+## Comparing network structure
+
+```{r comparison-networks, fig.width=8, fig.height=4}
+g1 <- create_temporal_network(community_1)
+g2 <- create_temporal_network(community_2)
+
+old_par <- par(mfrow = c(1, 2))
+
+for (i in 1:2) {
+
+  g <- list(g1, g2)[[i]]
+
+  degree_data <- calculate_node_temporal_degree(g)
+
+  degree_values <- degree_data$degree[
+    match(
+      igraph::V(g)$name,
+      degree_data$species
+    )
+  ]
+
+  plot(
+    g,
+    layout = igraph::layout_in_circle(g),
+    vertex.color = unname(
+      species_colors[igraph::V(g)$name]
+    ),
+    vertex.size = 18 + 8 * degree_values,
+    vertex.frame.color = NA,
+    vertex.label.color = "black",
+    vertex.label.dist = 1.5,
+    edge.width = 1 + igraph::E(g)$weight / 3,
+    edge.color = "grey50",
+    edge.arrow.size = 0.4,
+    edge.label = igraph::E(g)$weight,
+    edge.label.cex = 0.8,
+    main = paste("Community", i)
+  )
+}
+
+par(old_par)
+```
+
+## Comparing network metrics
+
+```{r comparison-metrics, fig.width=8, fig.height=5}
+metrics <- c(
+  "n_edges",
+  "mean_degree",
+  "mean_node_persistence",
+  "mean_edge_persistence"
+)
+
+metric_labels <- c(
+  "Co-flowering links",
+  "Mean co-flowering richness",
+  "Mean node persistence (days)",
+  "Mean edge persistence (days)"
+)
+
+comparison_long <- bind_rows(
+  lapply(seq_along(metrics), function(i) {
+    data.frame(
+      community = comparison$community,
+      metric = metric_labels[i],
+      value = comparison[[metrics[i]]]
+    )
+  })
+)
+
+comparison_long$metric <- factor(
+  comparison_long$metric,
+  levels = metric_labels
+)
+
+ggplot(
+  comparison_long,
+  aes(
+    x = community,
+    y = value,
+    fill = community
+  )
+) +
+  geom_col(width = 0.6) +
+  geom_text(
+    aes(label = round(value, 2)),
+    vjust = -0.5
+  ) +
+  facet_wrap(
+    ~metric,
+    scales = "free_y",
+    ncol = 2
+  ) +
+  scale_fill_manual(
+    values = c("#31688E", "#35B779")
+  ) +
+  scale_y_continuous(
+    expand = expansion(mult = c(0, 0.2))
+  ) +
+  labs(
+    x = NULL,
+    y = NULL,
+    title = "Comparison of temporal network metrics"
+  ) +
+  theme(
+    legend.position = "none",
+    axis.text.x = element_text(size = 9)
+  )
+```
+
+Both communities contain the same number of species
+and have identical species-level flowering durations.
+
+However, changes in relative flowering timing
+produce differences in network connectivity and
+co-flowering persistence.
+
+This illustrates how temporal networks can detect
+changes in ecological community organization
+even when species richness remains unchanged.
+
+# 13. Ecological interpretation
+
+The metrics describe complementary properties of
+temporal ecological communities.
+
+Species richness describes community composition.
+
+Edge count describes the number of co-flowering
+relationships.
+
+Mean temporal degree describes co-flowering
+richness across species.
+
+Node persistence describes how long individual
+species remain active.
+
+Edge persistence describes how long co-flowering
+relationships persist.
+
+Proportional edge persistence describes how much
+of a species' flowering period is shared with
+one or more neighbors.
+
+Together, these metrics can be used to compare
+ecological communities across years, elevations,
+habitats, or environmental gradients.
+
+# 14. Assumptions and limitations
+
+The interval-based workflow assumes continuous
+flowering between the first and last flowering dates.
+
+For repeated flowering episodes or incomplete
+daily observations, use the presence_matrix
+interface of create_temporal_network() or the
+prepare_phenology() workflow.
+
+Co-flowering links represent opportunities for
+ecological interactions rather than observations
+of direct biological interactions.
+
+Network connectivity depends on species richness,
+flowering duration, and relative flowering timing.
+
+The time-ordered graph is an aggregated
+representation of flowering overlap rather than
+a sequence of daily networks.
+
+# Session information
+
+```{r session-info}
+sessionInfo()
+```

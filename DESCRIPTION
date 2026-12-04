@@ -1,7 +1,7 @@
 Package: ecoTemporalNet
 Type: Package
 Title: Tools for Temporal Overlap Networks in Ecology
-Version: 0.1.0
+Version: 0.2.0
 Authors@R: 
     person("Aji", "John", email = "ajijohn@uw.edu", role = c("aut", "cre"))
 Description: Tools for building and analyzing directed interval-overlap
